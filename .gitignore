@@ -1,0 +1,18 @@
+# Dados pessoais (notas e JSON gerado)
+notas-fiscais/
+notas.json
+
+# Segredos
+.env
+*.env
+!.env.example
+
+# Node / build do painel
+node_modules/
+painel/node_modules/
+painel/dist/
+
+# Sistema / editor
+.DS_Store
+Thumbs.db
+.vscode/

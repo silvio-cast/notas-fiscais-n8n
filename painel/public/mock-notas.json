@@ -1,0 +1,132 @@
+{
+  "2026": {
+    "04": [
+      {
+        "produto": "Plano Multi 600 x 250 Down/up",
+        "valor": 141.03,
+        "data": "2026-04-18",
+        "emitente": "OSIRNET INFO TELECOM EIRELI",
+        "nota": "nota-0401",
+        "arquivo": "",
+        "categoria": "fatura",
+        "vencimento": "2026-05-08",
+        "pago": true,
+        "pagoEm": "2026-05-07"
+      },
+      {
+        "produto": "Plano Multi 600 x 250 Down/up",
+        "valor": 141.03,
+        "data": "2026-04-19",
+        "emitente": "OSIRNET INFO TELECOM EIRELI",
+        "nota": "nota-0402",
+        "arquivo": "",
+        "categoria": "fatura",
+        "vencimento": "2026-05-08",
+        "pago": false,
+        "pagoEm": null
+      }
+    ],
+    "09": [
+      {
+        "produto": "Fone Bluetooth",
+        "valor": 249.9,
+        "data": "2026-09-12",
+        "emitente": "Loja Exemplo Eletrônicos",
+        "nota": "nota-0901",
+        "arquivo": "",
+        "categoria": "compra",
+        "vencimento": "",
+        "pago": true,
+        "pagoEm": null
+      },
+      {
+        "produto": "Energia elétrica – setembro",
+        "valor": 187.43,
+        "data": "2026-09-05",
+        "emitente": "Companhia de Energia",
+        "nota": "nota-0902",
+        "arquivo": "",
+        "categoria": "fatura",
+        "vencimento": "2026-09-20",
+        "pago": true,
+        "pagoEm": "2026-09-18"
+      }
+    ],
+    "10": [
+      {
+        "produto": "Internet 500 MB – outubro",
+        "valor": 109.9,
+        "data": "2026-10-03",
+        "emitente": "Provedor Fibra",
+        "nota": "nota-1001",
+        "arquivo": "",
+        "categoria": "fatura",
+        "vencimento": "2026-10-15",
+        "pago": true,
+        "pagoEm": "2026-10-14"
+      },
+      {
+        "produto": "Energia elétrica – outubro",
+        "valor": 203.1,
+        "data": "2026-10-05",
+        "emitente": "Companhia de Energia",
+        "nota": "nota-1002",
+        "arquivo": "",
+        "categoria": "fatura",
+        "vencimento": "2026-10-20",
+        "pago": true,
+        "pagoEm": "2026-10-19"
+      }
+    ],
+    "11": [
+      {
+        "produto": "TV de LED 50\"",
+        "valor": 1200,
+        "data": "2026-11-20",
+        "emitente": "Loja Exemplo & Cia",
+        "nota": "nota-1101",
+        "arquivo": "",
+        "categoria": "compra",
+        "vencimento": "",
+        "pago": true,
+        "pagoEm": null
+      },
+      {
+        "produto": "Suporte de parede",
+        "valor": 89.9,
+        "data": "2026-11-20",
+        "emitente": "Loja Exemplo & Cia",
+        "nota": "nota-1101",
+        "arquivo": "",
+        "categoria": "compra",
+        "vencimento": "",
+        "pago": true,
+        "pagoEm": null
+      },
+      {
+        "produto": "Internet 500 MB – novembro",
+        "valor": 109.9,
+        "data": "2026-11-03",
+        "emitente": "Provedor Fibra",
+        "nota": "nota-1102",
+        "arquivo": "",
+        "categoria": "fatura",
+        "vencimento": "2026-11-15",
+        "pago": false,
+        "pagoEm": null
+      },
+      {
+        "produto": "Energia elétrica – novembro",
+        "valor": 196.55,
+        "data": "2026-11-06",
+        "emitente": "Companhia de Energia",
+        "nota": "nota-1103",
+        "arquivo": "",
+        "categoria": "fatura",
+        "vencimento": "2026-11-28",
+        "pago": false,
+        "pagoEm": null
+      }
+    ]
+  }
+}

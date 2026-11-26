@@ -1,0 +1,1196 @@
+{
+  "name": "Notas fiscais do e-mail → Drive (ano/mês) + JSON",
+  "nodes": [
+    {
+      "parameters": {
+        "pollTimes": {
+          "item": [
+            {
+              "hour": 12,
+              "minute": 7
+            }
+          ]
+        },
+        "simple": false,
+        "filters": {
+          "q": "has:attachment -label:nf-processada (filename:xml OR (filename:pdf (\"nota fiscal\" OR nfe OR \"nf-e\" OR nfse OR \"nfs-e\" OR danfe OR \"cupom fiscal\")))"
+        },
+        "options": {
+          "dataPropertyAttachmentsPrefixName": "attachment_",
+          "downloadAttachments": true
+        }
+      },
+      "id": "948656e6-4787-407d-9416-35d2cad77f76",
+      "name": "Gmail – e-mail com nota fiscal",
+      "type": "n8n-nodes-base.gmailTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        5920,
+        416
+      ],
+      "credentials": {
+        "gmailOAuth2": {
+          "id": "vG5nblqcTWQtVJNl",
+          "name": "Gmail account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "// ===== CONFIGURAÇÃO DA AUTOMAÇÃO DE NOTAS FISCAIS =====\n// Troque aqui. Os outros nós leem estes valores.\nconst CONFIG = {\n  // ID da pasta \"Notas Fiscais\" no Google Drive (abra a pasta: é o código depois de /folders/ na URL)\n  PASTA_RAIZ_ID: '12wK8nqKijSu1Xdl6I4l_cb4xXKib__6f',\n  // Arquivo JSON com os dados extraídos, no servidor do n8n (pasta liberada para o n8n gravar arquivos)\n  ARQUIVO_JSON: '/home/node/.n8n-files/notas-fiscais/notas.json',\n  // Modelo do OpenRouter para ler as notas em PDF\n  MODELO_IA: 'openai/gpt-4o-mini',\n  // Máximo de caracteres do PDF enviados para a IA (nota grande é cortada)\n  MAX_TEXTO_PDF: 12000,\n};\nreturn $input.all().map((i) => ({ json: { ...i.json, cfg: CONFIG }, binary: i.binary }));\n"
+      },
+      "id": "13b2df02-ef0c-41c7-8608-d30bf522cc4a",
+      "name": "Configuração",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        6144,
+        416
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// ===== Separa os anexos de cada e-mail: XML da NF-e/NFS-e (já lido aqui) e PDF (vai para a IA) =====\n// Saída: 1 item por anexo, com o arquivo em binary.arquivo.\n// - XML de nota: já sai com os dados (pronto = true).\n// - PDF do mesmo e-mail que já tem XML: só é salvo no Drive, com a data do XML (somenteArquivo = true).\n// - PDF sozinho: vai para a leitura com IA.\n\nconst txt = (v) => (v === null || v === undefined ? '' : String(v).trim());\nconst num = (v) => { const n = Number(String(v ?? '').replace(',', '.')); return Number.isFinite(n) ? n : null; };\nconst tag = (xml, nome) => { const m = xml.match(new RegExp(`<(?:\\\\w+:)?${nome}[^>]*>([\\\\s\\\\S]*?)</(?:\\\\w+:)?${nome}>`, 'i')); return m ? m[1].trim() : ''; };\nconst tags = (xml, nome) => [...xml.matchAll(new RegExp(`<(?:\\\\w+:)?${nome}[^>]*>([\\\\s\\\\S]*?)</(?:\\\\w+:)?${nome}>`, 'gi'))].map((m) => m[1]);\nconst semAcento = (s) => s.normalize('NFD').replace(/[̀-ͯ]/g, '');\nconst decodificar = (s) => s.replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '\"').replace(/&#39;|&apos;/g, \"'\");\n\n// Lê o XML de NF-e (produto) ou NFS-e (serviço). Devolve null se não for nota.\nconst lerXml = (xml) => {\n  if (/<(\\w+:)?(NFe|nfeProc)\\b/i.test(xml)) {\n    const chave = (xml.match(/Id=\"NFe(\\d{44})\"/i) || [])[1] || tag(xml, 'chNFe');\n    const itens = tags(xml, 'det').map((d) => ({ produto: decodificar(tag(d, 'xProd')), valor: num(tag(d, 'vProd')) })).filter((i) => i.produto);\n    return {\n      modelo: 'NF-e', chave, numero: tag(tag(xml, 'ide'), 'nNF'),\n      data: tag(xml, 'dhEmi') || tag(xml, 'dEmi'),\n      emitente: decodificar(tag(tag(xml, 'emit'), 'xNome')),\n      total: num(tag(tag(xml, 'ICMSTot'), 'vNF')),\n      itens,\n    };\n  }\n  if (/<(\\w+:)?(CompNfse|Nfse|NFSe|InfNfse|infNFSe)\\b/i.test(xml)) {\n    const discr = decodificar(tag(xml, 'Discriminacao') || tag(xml, 'xDescServ') || tag(xml, 'xServ') || 'Serviço');\n    const valor = num(tag(xml, 'ValorServicos') || tag(xml, 'vServ') || tag(xml, 'vLiq'));\n    return {\n      modelo: 'NFS-e', chave: tag(xml, 'CodigoVerificacao') || (xml.match(/Id=\"(NFS[^\"]+)\"/i) || [])[1] || '',\n      numero: tag(xml, 'Numero') || tag(xml, 'nNFSe'),\n      data: tag(xml, 'DataEmissao') || tag(xml, 'dhEmi') || tag(xml, 'dhProc'),\n      emitente: decodificar(tag(tag(xml, 'PrestadorServico') || tag(xml, 'emit') || xml, 'RazaoSocial') || tag(tag(xml, 'emit') || '', 'xNome')),\n      total: valor,\n      itens: [{ produto: discr.slice(0, 200), valor }],\n    };\n  }\n  return null;\n};\n\nconst lerBuffer = async (idx, chave, b) => {\n  try { return await this.helpers.getBinaryDataBuffer(idx, chave); }\n  catch (e) { return b.data ? Buffer.from(b.data, 'base64') : Buffer.alloc(0); }\n};\n// Impressão digital do arquivo (FNV-1a): o mesmo PDF em dois e-mails dá o mesmo código\nconst digital = (buf) => { let h = 0x811c9dc5; for (let i = 0; i < buf.length; i++) { h ^= buf[i]; h = Math.imul(h, 0x01000193) >>> 0; } return h.toString(16).padStart(8, '0') + '-' + buf.length; };\nconst vistosNaRodada = new Set();\nlet repetidos = 0;\n\nconst saida = [];\nconst itens = $input.all();\nfor (let idx = 0; idx < itens.length; idx++) {\n  const e = itens[idx];\n  const email = {\n    emailId: e.json.id,\n    assunto: txt(e.json.subject),\n    de: txt(e.json.from?.value?.[0]?.address || e.json.from?.text || e.json.from),\n    dataEmail: e.json.date || new Date().toISOString(),\n    cfg: e.json.cfg,\n  };\n  const anexos = Object.entries(e.binary || {});\n  const xmls = [], pdfs = [];\n  for (const [chave, b] of anexos) {\n    const nome = txt(b.fileName);\n    const ext = (nome.split('.').pop() || '').toLowerCase();\n    const ehXml = ext === 'xml' || /xml/.test(b.mimeType || '');\n    const ehPdf = ext === 'pdf' || /pdf/.test(b.mimeType || '');\n    if (!ehXml && !ehPdf) continue;\n    const buf = await lerBuffer(idx, chave, b);\n    const dig = digital(buf);\n    // Mesmo arquivo já apareceu em outro e-mail desta rodada (ex.: fatura + lembrete): pula\n    if (vistosNaRodada.has(dig)) { repetidos++; continue; }\n    vistosNaRodada.add(dig);\n    if (ehXml) {\n      const dados = lerXml(buf.toString('utf8'));\n      if (dados) xmls.push({ nome, b, dados, tamanho: buf.length, digital: dig });\n    } else {\n      pdfs.push({ nome, b, tamanho: buf.length, digital: dig });\n    }\n  }\n  for (const x of xmls) {\n    saida.push({ json: { ...email, nomeArquivo: x.nome, tamanho: x.tamanho, digital: x.digital, tipo: 'xml', pronto: true, eNota: true, origem: 'XML', categoria: 'compra', vencimento: '', ...x.dados }, binary: { arquivo: x.b } });\n  }\n  for (const p of pdfs) {\n    if (xmls.length) {\n      // DANFE em PDF da mesma nota: vai para a mesma pasta, sem lançar de novo no JSON\n      const d = xmls[0].dados;\n      saida.push({ json: { ...email, nomeArquivo: p.nome, tamanho: p.tamanho, digital: p.digital, tipo: 'pdf', pronto: true, eNota: true, somenteArquivo: true, origem: 'PDF junto do XML', modelo: d.modelo, chave: d.chave, numero: d.numero, data: d.data, emitente: d.emitente, total: d.total, categoria: 'compra', vencimento: '', itens: [] }, binary: { arquivo: p.b } });\n    } else {\n      saida.push({ json: { ...email, nomeArquivo: p.nome, tamanho: p.tamanho, digital: p.digital, tipo: 'pdf', pronto: false }, binary: { arquivo: p.b } });\n    }\n  }\n}\nreturn saida;\n"
+      },
+      "id": "86caa957-dc3a-4b66-8dc9-5afb8448c6e4",
+      "name": "Separar anexos",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        6368,
+        416
+      ]
+    },
+    {
+      "parameters": {
+        "options": {}
+      },
+      "id": "7d4f9f93-3a6e-4f70-8166-3969e113a07b",
+      "name": "Um anexo por vez",
+      "type": "n8n-nodes-base.splitInBatches",
+      "typeVersion": 3,
+      "position": [
+        6576,
+        416
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 1
+          },
+          "conditions": [
+            {
+              "id": "n5c",
+              "leftValue": "={{ $json.pronto }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "false",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "8b5052ae-407b-469d-a97a-22f0c31df73f",
+      "name": "Precisa ler o PDF?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        6800,
+        512
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "pdf",
+        "binaryPropertyName": "arquivo",
+        "options": {}
+      },
+      "id": "00189bde-df2e-4fee-a0a4-2d6684a12376",
+      "name": "Ler texto do PDF",
+      "type": "n8n-nodes-base.extractFromFile",
+      "typeVersion": 1,
+      "position": [
+        7024,
+        608
+      ],
+      "alwaysOutputData": true,
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "jsCode": "const inp = $input.first().json;\n// ===== Monta a pergunta para a IA com o texto do PDF =====\nconst cfg = $('Um anexo por vez').first().json.cfg;\nconst texto = String(inp.text || '').replace(/\\s+\\n/g, '\\n').replace(/[ \\t]{2,}/g, ' ').trim();\nif (texto.length < 40) return [{ json: { usarIA: false, semTexto: true } }];\nconst instrucao = `Você recebe o texto de um documento em PDF que chegou por e-mail. Diga se é uma NOTA FISCAL (NF-e/DANFE, NFC-e, NFS-e ou cupom fiscal) e extraia os dados.\nResponda SOMENTE com JSON neste formato:\n{\"e_nota_fiscal\": true, \"categoria\": \"compra|fatura\", \"modelo\": \"NF-e|NFS-e|NFC-e|NF3e|NFCom|outro\", \"numero\": \"\", \"chave\": \"\", \"data_emissao\": \"AAAA-MM-DD\", \"vencimento\": \"AAAA-MM-DD\", \"emitente\": \"\", \"valor_total\": 0.00, \"itens\": [{\"produto\": \"\", \"valor\": 0.00}]}\nRegras: \"valor\" é o valor total do item (quantidade x unitário) em reais, número com ponto decimal. Em nota de serviço, o item é a descrição do serviço. \"categoria\": \"fatura\" = conta a pagar com vencimento (luz, água, internet, telefone, TV, condomínio, mensalidade, \"Nota Fiscal/Fatura\"); \"compra\" = nota de produto ou serviço já comprado. \"vencimento\" só em fatura; sem vencimento no documento, \"\". Não invente: campo que não existe fica \"\" ou 0. Se não for nota fiscal (boleto, orçamento, contrato...), responda {\"e_nota_fiscal\": false}.`;\nreturn [{ json: {\n  usarIA: true,\n  corpo: {\n    model: cfg.MODELO_IA,\n    temperature: 0,\n    response_format: { type: 'json_object' },\n    messages: [\n      { role: 'system', content: instrucao },\n      { role: 'user', content: texto.slice(0, cfg.MAX_TEXTO_PDF) },\n    ],\n  },\n} }];\n"
+      },
+      "id": "9fc0d5cb-d480-43b5-b831-b62071c478b9",
+      "name": "Preparar pergunta à IA",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        7248,
+        608
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 1
+          },
+          "conditions": [
+            {
+              "id": "n8c",
+              "leftValue": "={{ $json.usarIA }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "ca2ed416-09d3-41b0-aa62-6acf03b2b4a7",
+      "name": "Tem texto para a IA?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        7456,
+        608
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://openrouter.ai/api/v1/chat/completions",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.corpo) }}",
+        "options": {
+          "timeout": 90000
+        }
+      },
+      "id": "b937d486-c4d1-4c47-b91e-22916f1618c9",
+      "name": "IA – ler a nota (OpenRouter)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        7680,
+        528
+      ],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "2sIQfhttkO7pBRDc",
+          "name": "Header Auth account"
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "jsCode": "const inp = $input.first().json;\n// ===== Lê a resposta da IA e junta com os dados do e-mail =====\nconst base = $('Um anexo por vez').first().json;\nconst num = (v) => { if (typeof v === 'number') return v; const s = String(v ?? '').replace(/[^\\d,.-]/g, ''); const n = Number(s.includes(',') ? s.replace(/\\./g, '').replace(',', '.') : s); return Number.isFinite(n) ? n : null; };\nlet r = null, erro = '';\nif (inp.semTexto) erro = 'PDF sem texto (escaneado ou imagem): salvo pela data do e-mail, sem dados no JSON';\nelse {\n  try {\n    const conteudo = inp.choices?.[0]?.message?.content || '';\n    r = JSON.parse(conteudo.replace(/^```(json)?|```$/g, '').trim());\n  } catch (e) { erro = 'A IA não devolveu um JSON válido: ' + String(inp.error?.message || e.message).slice(0, 200); }\n}\nif (r && r.e_nota_fiscal === false) return [{ json: { ...base, pronto: true, eNota: false, motivo: 'A IA disse que o PDF não é nota fiscal' } }];\nconst itens = (r?.itens || []).map((i) => ({ produto: String(i.produto || '').trim(), valor: num(i.valor) })).filter((i) => i.produto);\nreturn [{ json: {\n  ...base,\n  pronto: true,\n  // Sem texto ou erro na IA: ainda salva o PDF (pela data do e-mail) para não perder a nota\n  eNota: true,\n  origem: r ? 'PDF lido pela IA' : 'PDF não lido',\n  modelo: r?.modelo || '', numero: String(r?.numero || ''), chave: String(r?.chave || '').replace(/\\D/g, ''),\n  data: r?.data_emissao || '', emitente: r?.emitente || '', total: num(r?.valor_total),\n  categoria: r?.categoria === 'fatura' ? 'fatura' : 'compra', vencimento: /^\\d{4}-\\d{2}-\\d{2}$/.test(r?.vencimento || '') ? r.vencimento : '',\n  itens, somenteArquivo: !itens.length, erro,\n} }];\n"
+      },
+      "id": "82316618-b696-46ee-bc0a-87f208c69791",
+      "name": "Dados do PDF",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        7904,
+        608
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 1
+          },
+          "conditions": [
+            {
+              "id": "n11c",
+              "leftValue": "={{ $json.eNota }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "f6a97ff4-e801-4c74-ac6f-75adeae06d42",
+      "name": "É nota fiscal?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        8128,
+        416
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const inp = $input.first().json;\n// ===== Dados finais da nota: ano/mês da pasta e nome do arquivo =====\nconst MESES = ['Janeiro', 'Fevereiro', 'Março', 'Abril', 'Maio', 'Junho', 'Julho', 'Agosto', 'Setembro', 'Outubro', 'Novembro', 'Dezembro'];\nconst n = inp;\n// Data da nota (emissão); sem ela, a data do e-mail\nlet d = new Date(n.data && /^\\d{4}-\\d{2}-\\d{2}$/.test(n.data) ? n.data + 'T12:00:00-03:00' : n.data);\nlet dataDe = 'emissão da nota';\nif (!n.data || isNaN(d)) { d = new Date(n.dataEmail); dataDe = 'data do e-mail'; }\nconst [ano, mes] = d.toLocaleDateString('sv-SE', { timeZone: 'America/Sao_Paulo' }).split('-');\nconst limpar = (s) => String(s || '').replace(/[\\\\/:*?\"<>|]+/g, ' ').replace(/\\s+/g, ' ').trim();\nconst ext = (n.nomeArquivo.split('.').pop() || 'pdf').toLowerCase();\nconst nomeFinal = limpar(`${ano}-${mes} ${n.modelo || 'Nota'}${n.numero ? ' ' + n.numero : ''} - ${n.emitente || n.de || 'emitente'}`).slice(0, 150) + `.${ext}`;\nreturn [{ json: { ...n, ano, mes, pastaAno: ano, pastaMes: `${mes} - ${MESES[Number(mes) - 1]}`, dataDe, nomeFinal } }];\n"
+      },
+      "id": "77dec14a-af57-401b-9fbb-bf8e95eb0303",
+      "name": "Dados da nota",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        8336,
+        416
+      ]
+    },
+    {
+      "parameters": {
+        "url": "https://www.googleapis.com/drive/v3/files",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "googleDriveOAuth2Api",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "q",
+              "value": "={{ \"name = '\" + $json.pastaAno + \"' and '\" + $json.cfg.PASTA_RAIZ_ID + \"' in parents and mimeType = 'application/vnd.google-apps.folder' and trashed = false\" }}"
+            },
+            {
+              "name": "fields",
+              "value": "files(id,name)"
+            },
+            {
+              "name": "supportsAllDrives",
+              "value": "true"
+            },
+            {
+              "name": "includeItemsFromAllDrives",
+              "value": "true"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "b269f099-aa78-410f-af3a-e27b46bd4f44",
+      "name": "Pasta do ano – buscar",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        8560,
+        416
+      ],
+      "credentials": {
+        "googleDriveOAuth2Api": {
+          "id": "XUXF4mCtsAYVSJqy",
+          "name": "Google Drive account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 1
+          },
+          "conditions": [
+            {
+              "id": "n14c",
+              "leftValue": "={{ ($json.files || []).length > 0 }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "02c533ea-0b93-4e78-857b-b10b11094372",
+      "name": "Ano já existe?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        8784,
+        416
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://www.googleapis.com/drive/v3/files?supportsAllDrives=true",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "googleDriveOAuth2Api",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ name: $('Dados da nota').first().json.pastaAno, mimeType: 'application/vnd.google-apps.folder', parents: [$('Dados da nota').first().json.cfg.PASTA_RAIZ_ID] }) }}",
+        "options": {}
+      },
+      "id": "3bceefdd-6a85-400c-baf2-244f313d8c28",
+      "name": "Pasta do ano – criar",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        9008,
+        528
+      ],
+      "credentials": {
+        "googleDriveOAuth2Api": {
+          "id": "XUXF4mCtsAYVSJqy",
+          "name": "Google Drive account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "// ID da pasta do ano (achada ou criada agora)\nconst inp = $input.first().json;\nreturn [{ json: { anoId: inp.files ? inp.files[0].id : inp.id } }];"
+      },
+      "id": "8938a706-8f87-400b-ad43-d288f55d8650",
+      "name": "ID da pasta do ano",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        9216,
+        416
+      ]
+    },
+    {
+      "parameters": {
+        "url": "https://www.googleapis.com/drive/v3/files",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "googleDriveOAuth2Api",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "q",
+              "value": "={{ \"name = '\" + $('Dados da nota').first().json.pastaMes + \"' and '\" + $json.anoId + \"' in parents and mimeType = 'application/vnd.google-apps.folder' and trashed = false\" }}"
+            },
+            {
+              "name": "fields",
+              "value": "files(id,name)"
+            },
+            {
+              "name": "supportsAllDrives",
+              "value": "true"
+            },
+            {
+              "name": "includeItemsFromAllDrives",
+              "value": "true"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "01033788-8f86-4b92-8ce0-658398028d15",
+      "name": "Pasta do mês – buscar",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        9440,
+        416
+      ],
+      "credentials": {
+        "googleDriveOAuth2Api": {
+          "id": "XUXF4mCtsAYVSJqy",
+          "name": "Google Drive account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 1
+          },
+          "conditions": [
+            {
+              "id": "n18c",
+              "leftValue": "={{ ($json.files || []).length > 0 }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "f122b953-599f-4414-b8fa-3eb17f265b70",
+      "name": "Mês já existe?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        9664,
+        416
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://www.googleapis.com/drive/v3/files?supportsAllDrives=true",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "googleDriveOAuth2Api",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ name: $('Dados da nota').first().json.pastaMes, mimeType: 'application/vnd.google-apps.folder', parents: [$('ID da pasta do ano').first().json.anoId] }) }}",
+        "options": {}
+      },
+      "id": "1455f858-78f9-4de7-9592-3a6fe92a512d",
+      "name": "Pasta do mês – criar",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        9888,
+        528
+      ],
+      "credentials": {
+        "googleDriveOAuth2Api": {
+          "id": "XUXF4mCtsAYVSJqy",
+          "name": "Google Drive account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "// ===== Arquivo da nota + ID da pasta do mês =====\nconst nota = $('Dados da nota').first().json;\nconst pastaMesId = $('ID da pasta do mês').first().json.pastaMesId;\nconst bin = $('Um anexo por vez').first().binary.arquivo;\nreturn [{ json: { ...nota, pastaMesId }, binary: { arquivo: { ...bin, fileName: nota.nomeFinal } } }];\n"
+      },
+      "id": "b06bb814-5e39-42b7-b2ce-9a126f7d120c",
+      "name": "Arquivo para enviar",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        10768,
+        416
+      ]
+    },
+    {
+      "parameters": {
+        "inputDataFieldName": "arquivo",
+        "name": "={{ $json.nomeFinal }}",
+        "driveId": {
+          "__rl": true,
+          "mode": "list",
+          "value": "My Drive"
+        },
+        "folderId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "={{ $json.pastaMesId }}"
+        },
+        "options": {}
+      },
+      "id": "7ed87ff3-4387-44a8-b009-0ea46adaf277",
+      "name": "Google Drive – salvar nota",
+      "type": "n8n-nodes-base.googleDrive",
+      "typeVersion": 3,
+      "position": [
+        10976,
+        416
+      ],
+      "credentials": {
+        "googleDriveOAuth2Api": {
+          "id": "XUXF4mCtsAYVSJqy",
+          "name": "Google Drive account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "fileSelector": "={{ $('Configuração').first().json.cfg.ARQUIVO_JSON }}",
+        "options": {}
+      },
+      "id": "b33d3b96-3fe8-4ee1-abc0-fe34b6f6670a",
+      "name": "Ler JSON das notas",
+      "type": "n8n-nodes-base.readWriteFile",
+      "typeVersion": 1,
+      "position": [
+        11200,
+        416
+      ],
+      "alwaysOutputData": true,
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "jsCode": "// ===== Acrescenta os produtos desta nota no JSON (separado por ano e mês) =====\n// Formato: { \"2026\": { \"11\": [ { \"produto\": \"TV de LED\", \"valor\": 1200.00, \"categoria\": \"compra\", \"pago\": true, ... } ] } }\n// Mesma conta = pelo menos 3 de 4 iguais: emitente, data de emissão, vencimento e valor total.\n//   (ex.: a Osirnet manda a NFCom e o boleto, às vezes com emissão um dia diferente). Fica a versão com mais itens.\n//   Duas notas com chave de acesso (44 dígitos) diferente são sempre notas diferentes.\n// Notas ignoradas ou juntadas no painel (ignorado: true) ficam no arquivo e não voltam se forem reprocessadas.\nconst nota = $('Dados da nota').first().json;\nconst drive = $('Google Drive – salvar nota').first().json;\nlet dados = {};\nif (!$input.first().json.error && $input.first().binary?.data) {\n  try {\n    const buf = await this.helpers.getBinaryDataBuffer(0, 'data');\n    dados = JSON.parse(buf.toString('utf8') || '{}');\n  } catch (e) { dados = {}; }\n}\n\nconst emitenteBase = (s) => String(s || '').split('|')[0].replace(/cnpj.*$/i, '').normalize('NFD').replace(/[\\u0300-\\u036f]/g, '').replace(/[^a-z0-9]+/gi, ' ').trim().toUpperCase();\nconst centavos = (v) => Math.round((Number(v) || 0) * 100);\nconst chave44 = (id) => (/^\\d{44}$/.test(String(id || '')) ? String(id) : null);\n// Resumo de cada nota da lista (só as que não estão ignoradas)\nconst resumoNotas = (lista) => {\n  const porNota = {};\n  for (const l of lista) {\n    if (l.ignorado) continue;\n    const p = (porNota[l.nota] = porNota[l.nota] || { id: l.nota, emit: emitenteBase(l.emitente), data: l.data || '', venc: l.vencimento || '', total: 0, qtd: 0, pago: false, pagoEm: null });\n    p.total += centavos(l.valor); p.qtd++;\n    if (l.pago) { p.pago = true; p.pagoEm = p.pagoEm || l.pagoEm; }\n  }\n  return Object.values(porNota);\n};\n// Mesma conta: chaves diferentes → nunca; senão, 3 ou mais de 4 campos iguais (vencimento vazio não conta como igual)\nconst mesmaConta = (a, b) => {\n  const ka = chave44(a.id), kb = chave44(b.id);\n  if (ka && kb && ka !== kb) return false;\n  let iguais = 0;\n  if (a.emit && a.emit === b.emit) iguais++;\n  if (a.data && a.data === b.data) iguais++;\n  if (a.venc && a.venc === b.venc) iguais++;\n  if (a.total === b.total) iguais++;\n  return iguais >= 3;\n};\n// Limpa duplicados que já estão no arquivo: fica a versão com mais itens; o pagamento de qualquer cópia vale para ela\nconst limpar = (lista) => {\n  const notas = resumoNotas(lista).sort((x, y) => y.qtd - x.qtd);\n  const ficam = [];\n  const sai = new Set();\n  for (const n of notas) {\n    const dona = ficam.find((f) => mesmaConta(f, n));\n    if (!dona) { ficam.push(n); continue; }\n    sai.add(n.id);\n    if (n.pago && !dona.pago) {\n      dona.pago = true; dona.pagoEm = n.pagoEm;\n      lista.filter((l) => l.nota === dona.id).forEach((l) => { l.pago = true; l.pagoEm = l.pagoEm || n.pagoEm; });\n    }\n  }\n  return lista.filter((l) => l.ignorado || !sai.has(l.nota));\n};\nfor (const ano of Object.keys(dados)) for (const mes of Object.keys(dados[ano])) dados[ano][mes] = limpar(dados[ano][mes]);\n\nif (!nota.somenteArquivo && nota.itens?.length) {\n  const lista = ((dados[nota.ano] = dados[nota.ano] || {})[nota.mes] = dados[nota.ano][nota.mes] || []);\n  const idNota = nota.chave || `${nota.emailId}|${nota.nomeArquivo}`;\n  const dataNota = String(nota.data || nota.dataEmail).slice(0, 10);\n  const categoria = nota.categoria === 'fatura' ? 'fatura' : 'compra';\n  const nova = { id: idNota, emit: emitenteBase(nota.emitente), data: dataNota, venc: nota.vencimento || '', total: nota.itens.reduce((s, i) => s + centavos(i.valor), 0), qtd: nota.itens.length };\n  // Já existe (mesmo id, inclusive ignorada no painel): não mexe\n  const jaTem = lista.some((x) => x.nota === idNota);\n  const igual = jaTem ? null : resumoNotas(lista).find((p) => mesmaConta(p, nova));\n  const novasLinhas = nota.itens.map((i) => ({\n    produto: i.produto, valor: i.valor, data: dataNota, emitente: nota.emitente || '', nota: idNota, arquivo: drive.webViewLink || drive.id || '',\n    // Compra já vem paga; fatura nasce \"a pagar\" e é marcada como paga no painel\n    categoria, vencimento: nota.vencimento || '', pago: categoria === 'compra', pagoEm: null,\n  }));\n  if (!jaTem && !igual) {\n    lista.push(...novasLinhas);\n  } else if (!jaTem && igual && nova.qtd > igual.qtd) {\n    // A mesma conta já estava, mas este documento é mais detalhado: troca, mantendo o pagamento\n    novasLinhas.forEach((l) => { if (igual.pago) { l.pago = true; l.pagoEm = igual.pagoEm; } });\n    dados[nota.ano][nota.mes] = lista.filter((x) => x.nota !== igual.id).concat(novasLinhas);\n  }\n}\n// Ordena anos e meses\nconst ordenado = {};\nObject.keys(dados).sort().forEach((a) => { ordenado[a] = {}; Object.keys(dados[a]).sort().forEach((m) => (ordenado[a][m] = dados[a][m])); });\n// O arquivo JSON é exatamente este objeto\nreturn [{ json: ordenado }];"
+      },
+      "id": "2b832829-18b1-4bc1-a8b3-4ff1175fd5a7",
+      "name": "Atualizar JSON",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        11424,
+        416
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "toJson",
+        "mode": "each",
+        "options": {
+          "format": true,
+          "fileName": "notas.json"
+        }
+      },
+      "id": "9e7901f2-36b8-4d79-9bf7-bdef0116ead2",
+      "name": "JSON para arquivo",
+      "type": "n8n-nodes-base.convertToFile",
+      "typeVersion": 1.1,
+      "position": [
+        11648,
+        416
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "write",
+        "fileName": "={{ $('Configuração').first().json.cfg.ARQUIVO_JSON }}",
+        "options": {}
+      },
+      "id": "3c0b3b12-fd89-42df-a66d-467f60ea8a0d",
+      "name": "Gravar JSON das notas",
+      "type": "n8n-nodes-base.readWriteFile",
+      "typeVersion": 1,
+      "position": [
+        11856,
+        416
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// ===== E-mails que terminaram de ser processados (para marcar no Gmail) =====\n// Vem da entrada do fluxo: inclui e-mail que só tinha anexo repetido ou que não era nota\nconst ids = [...new Set($('Configuração').all().map((i) => i.json.id).filter(Boolean))];\nreturn ids.map((id) => ({ json: { emailId: id } }));\n"
+      },
+      "id": "d8aaae10-99e7-478c-9880-752d4638e634",
+      "name": "E-mails processados",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        6800,
+        208
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "addLabels",
+        "messageId": "={{ $json.emailId }}",
+        "labelIds": [
+          "Label_2900454250669579080"
+        ]
+      },
+      "id": "17d589cc-f69a-4167-8faa-b80ea45a3897",
+      "name": "Gmail – marcar como processado",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.1,
+      "position": [
+        7024,
+        208
+      ],
+      "webhookId": "c3cd0f9d-6ee4-40cf-b824-5b11800c4824",
+      "credentials": {
+        "gmailOAuth2": {
+          "id": "vG5nblqcTWQtVJNl",
+          "name": "Gmail account"
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {},
+      "id": "8a07f996-eee2-4b82-8b44-2d972e028c58",
+      "name": "Buscar notas antigas (rodar na mão)",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        5696,
+        640
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "getAll",
+        "returnAll": true,
+        "simple": false,
+        "filters": {
+          "q": "has:attachment (filename:xml OR (filename:pdf (\"nota fiscal\" OR nfe OR \"nf-e\" OR nfse OR \"nfs-e\" OR danfe OR \"cupom fiscal\")))"
+        },
+        "options": {
+          "dataPropertyAttachmentsPrefixName": "attachment_",
+          "downloadAttachments": true
+        }
+      },
+      "id": "5227b9a6-f085-48bf-992f-1712055949b7",
+      "name": "Gmail – todas as notas da caixa",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.1,
+      "position": [
+        5920,
+        640
+      ],
+      "webhookId": "78398326-3df7-457b-baa7-fa911bcbc05d",
+      "credentials": {
+        "gmailOAuth2": {
+          "id": "vG5nblqcTWQtVJNl",
+          "name": "Gmail account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "// ID da pasta do mês (achada ou criada agora)\nconst inp = $input.first().json;\nreturn [{ json: { pastaMesId: inp.files ? inp.files[0].id : inp.id } }];"
+      },
+      "id": "b5755db0-c82e-4f03-ab67-91f2aa0bdabf",
+      "name": "ID da pasta do mês",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        10096,
+        416
+      ]
+    },
+    {
+      "parameters": {
+        "url": "https://www.googleapis.com/drive/v3/files",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "googleDriveOAuth2Api",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "q",
+              "value": "={{ \"'\" + $json.pastaMesId + \"' in parents and trashed = false\" }}"
+            },
+            {
+              "name": "fields",
+              "value": "files(id,name,size,webViewLink)"
+            },
+            {
+              "name": "pageSize",
+              "value": "1000"
+            },
+            {
+              "name": "supportsAllDrives",
+              "value": "true"
+            },
+            {
+              "name": "includeItemsFromAllDrives",
+              "value": "true"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "e82c25c8-e7bd-4f29-abfc-677ca6fdf670",
+      "name": "Arquivos do mês",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        10320,
+        416
+      ],
+      "credentials": {
+        "googleDriveOAuth2Api": {
+          "id": "XUXF4mCtsAYVSJqy",
+          "name": "Google Drive account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "// O mesmo arquivo já foi salvo nesta pasta antes (mesmo nome e mesmo tamanho)? Então não envia de novo.\nconst nota = $('Dados da nota').first().json;\nconst pastaMesId = $('ID da pasta do mês').first().json.pastaMesId;\nconst arquivos = $input.first().json.files || [];\nconst igual = arquivos.find((f) => f.name === nota.nomeFinal && Number(f.size) === Number(nota.tamanho));\nreturn [{ json: { pastaMesId, duplicado: !!igual, arquivoExistente: igual ? (igual.webViewLink || igual.id) : null } }];\n"
+      },
+      "id": "9bf98abe-ca82-4537-aad8-f9071428884b",
+      "name": "Já está no Drive?",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        10544,
+        416
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 1
+          },
+          "conditions": [
+            {
+              "id": "d4c",
+              "leftValue": "={{ $json.duplicado }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "false",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "95113435-8b73-4f17-81a7-edbdff8fd702",
+      "name": "Arquivo novo?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        10768,
+        416
+      ]
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "Gmail – e-mail com nota fiscal": {
+      "main": [
+        [
+          {
+            "node": "Configuração",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Configuração": {
+      "main": [
+        [
+          {
+            "node": "Separar anexos",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Separar anexos": {
+      "main": [
+        [
+          {
+            "node": "Um anexo por vez",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Um anexo por vez": {
+      "main": [
+        [
+          {
+            "node": "E-mails processados",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Precisa ler o PDF?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Precisa ler o PDF?": {
+      "main": [
+        [
+          {
+            "node": "Ler texto do PDF",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "É nota fiscal?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Ler texto do PDF": {
+      "main": [
+        [
+          {
+            "node": "Preparar pergunta à IA",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Preparar pergunta à IA": {
+      "main": [
+        [
+          {
+            "node": "Tem texto para a IA?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Tem texto para a IA?": {
+      "main": [
+        [
+          {
+            "node": "IA – ler a nota (OpenRouter)",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Dados do PDF",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "IA – ler a nota (OpenRouter)": {
+      "main": [
+        [
+          {
+            "node": "Dados do PDF",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Dados do PDF": {
+      "main": [
+        [
+          {
+            "node": "É nota fiscal?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "É nota fiscal?": {
+      "main": [
+        [
+          {
+            "node": "Dados da nota",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Um anexo por vez",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Dados da nota": {
+      "main": [
+        [
+          {
+            "node": "Pasta do ano – buscar",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Pasta do ano – buscar": {
+      "main": [
+        [
+          {
+            "node": "Ano já existe?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Ano já existe?": {
+      "main": [
+        [
+          {
+            "node": "ID da pasta do ano",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Pasta do ano – criar",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Pasta do ano – criar": {
+      "main": [
+        [
+          {
+            "node": "ID da pasta do ano",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "ID da pasta do ano": {
+      "main": [
+        [
+          {
+            "node": "Pasta do mês – buscar",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Pasta do mês – buscar": {
+      "main": [
+        [
+          {
+            "node": "Mês já existe?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Mês já existe?": {
+      "main": [
+        [
+          {
+            "node": "ID da pasta do mês",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Pasta do mês – criar",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Pasta do mês – criar": {
+      "main": [
+        [
+          {
+            "node": "ID da pasta do mês",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Arquivo para enviar": {
+      "main": [
+        [
+          {
+            "node": "Google Drive – salvar nota",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Google Drive – salvar nota": {
+      "main": [
+        [
+          {
+            "node": "Ler JSON das notas",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Ler JSON das notas": {
+      "main": [
+        [
+          {
+            "node": "Atualizar JSON",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Atualizar JSON": {
+      "main": [
+        [
+          {
+            "node": "JSON para arquivo",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "JSON para arquivo": {
+      "main": [
+        [
+          {
+            "node": "Gravar JSON das notas",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Gravar JSON das notas": {
+      "main": [
+        [
+          {
+            "node": "Um anexo por vez",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "E-mails processados": {
+      "main": [
+        [
+          {
+            "node": "Gmail – marcar como processado",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Buscar notas antigas (rodar na mão)": {
+      "main": [
+        [
+          {
+            "node": "Gmail – todas as notas da caixa",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Gmail – todas as notas da caixa": {
+      "main": [
+        [
+          {
+            "node": "Configuração",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "ID da pasta do mês": {
+      "main": [
+        [
+          {
+            "node": "Arquivos do mês",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Arquivos do mês": {
+      "main": [
+        [
+          {
+            "node": "Já está no Drive?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Já está no Drive?": {
+      "main": [
+        [
+          {
+            "node": "Arquivo novo?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Arquivo novo?": {
+      "main": [
+        [
+          {
+            "node": "Arquivo para enviar",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Um anexo por vez",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": true,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate",
+    "timeSavedMode": "fixed",
+    "errorWorkflow": "Yb3X0div1IUgxQMf",
+    "callerPolicy": "workflowsFromSameOwner",
+    "availableInMCP": false
+  },
+  "versionId": "e8fe2003-16b0-4d3c-9c78-8c0bbaf741aa",
+  "meta": {
+    "templateCredsSetupCompleted": true,
+    "instanceId": "d2211900df91fa32a1353d6290e525ab32f8eabe47505f03663b4153b8f2d05a"
+  },
+  "nodeGroups": [],
+  "id": "27MWEmDCBGF7CbFp",
+  "tags": []
+}

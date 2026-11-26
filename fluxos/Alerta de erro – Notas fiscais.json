@@ -1,0 +1,95 @@
+{
+  "name": "Alerta de erro – Notas fiscais",
+  "nodes": [
+    {
+      "parameters": {},
+      "id": "e30b2e5e-3174-4229-b1d7-604a6de31b3e",
+      "name": "Quando um fluxo der erro",
+      "type": "n8n-nodes-base.errorTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Resume o erro que o n8n mandou (fluxo, nó, mensagem e link da execução)\nconst e = $input.first().json;\nconst fluxo = e.workflow?.name || 'fluxo';\nconst no = e.execution?.lastNodeExecuted || e.trigger?.error?.node?.name || 'nó desconhecido';\nconst msg = String(e.execution?.error?.message || e.trigger?.error?.message || 'erro sem mensagem').slice(0, 500);\nconst link = e.execution?.url || '';\nconst quando = new Date().toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo' });\n// Dica conforme o tipo de erro\nlet dica = 'Abra a execução no n8n para ver o detalhe.';\nif (/401|403|invalid_grant|token|credential/i.test(msg)) dica = 'Parece login vencido: entre nas credenciais do Google e clique em \"Sign in with Google\" de novo.';\nelse if (/timeout|ETIMEDOUT|ECONNRESET|ENOTFOUND|5\\d\\d/i.test(msg)) dica = 'Falha de rede ou serviço fora do ar: a próxima verificação tenta de novo.';\nelse if (/402|credit/i.test(msg)) dica = 'Sem crédito no OpenRouter: coloque crédito ou troque para um modelo :free.';\nreturn [{ json: {\n  assunto: `⚠️ Erro no n8n – ${fluxo}`,\n  corpo: `<p><b>Fluxo:</b> ${fluxo}<br><b>Nó:</b> ${no}<br><b>Quando:</b> ${quando}</p><p><b>Erro:</b> ${msg}</p><p>${dica}</p>${link ? `<p><a href=\"${link}\">Abrir a execução</a></p>` : ''}`,\n} }];\n"
+      },
+      "id": "eaa5c15d-18a2-4756-b5f7-21e327a6ee3b",
+      "name": "Montar alerta",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        224,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "sendTo": "silvio.importante@gmail.com",
+        "subject": "={{ $json.assunto }}",
+        "message": "={{ $json.corpo }}",
+        "options": {
+          "appendAttribution": false
+        }
+      },
+      "id": "9118c794-78c3-4091-b86c-69ebbe6004f2",
+      "name": "Gmail – enviar alerta",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.1,
+      "position": [
+        448,
+        0
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000,
+      "webhookId": "504a6ae3-b47b-4a97-be9a-93c6e3b7ee5c",
+      "credentials": {
+        "gmailOAuth2": {
+          "id": "vG5nblqcTWQtVJNl",
+          "name": "Gmail account"
+        }
+      }
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "Quando um fluxo der erro": {
+      "main": [
+        [
+          {
+            "node": "Montar alerta",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Montar alerta": {
+      "main": [
+        [
+          {
+            "node": "Gmail – enviar alerta",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": true,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate"
+  },
+  "versionId": "219651be-6e26-45ab-8189-2e6aa8b929be",
+  "meta": {
+    "templateCredsSetupCompleted": true,
+    "instanceId": "d2211900df91fa32a1353d6290e525ab32f8eabe47505f03663b4153b8f2d05a"
+  },
+  "nodeGroups": [],
+  "id": "Yb3X0div1IUgxQMf",
+  "tags": []
+}

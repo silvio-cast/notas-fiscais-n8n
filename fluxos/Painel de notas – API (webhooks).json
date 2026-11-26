@@ -1,0 +1,421 @@
+{
+  "name": "Painel de notas – API (webhooks)",
+  "nodes": [
+    {
+      "parameters": {
+        "path": "notas",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "abf9ce9b-dce1-4f52-8ede-1e032e5164cd",
+      "name": "API – listar notas",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        0,
+        0
+      ],
+      "webhookId": "a1-painel-notas"
+    },
+    {
+      "parameters": {
+        "fileSelector": "={{ '/home/node/.n8n-files/notas-fiscais/notas.json' }}",
+        "options": {}
+      },
+      "id": "3908ba8f-7316-43ea-9ae5-4a38ab8dc5bb",
+      "name": "Ler notas.json",
+      "type": "n8n-nodes-base.readWriteFile",
+      "typeVersion": 1,
+      "position": [
+        224,
+        0
+      ],
+      "alwaysOutputData": true,
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "jsCode": "// Lê o notas.json (se ainda não existe, devolve vazio)\nlet dados = {};\nif (!$input.first().json.error && $input.first().binary?.data) {\n  try { dados = JSON.parse((await this.helpers.getBinaryDataBuffer(0, 'data')).toString('utf8') || '{}'); } catch (e) { dados = {}; }\n}\nreturn [{ json: { dados, lidoEm: new Date().toISOString() } }];\n"
+      },
+      "id": "69a73bb8-93e6-47b4-8de8-150676151422",
+      "name": "Montar resposta",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        448,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify($json) }}",
+        "options": {
+          "responseCode": 200
+        }
+      },
+      "id": "bfd17e5d-2036-46c8-9aa5-517cac59979b",
+      "name": "Responder lista",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        672,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "notas/pagar",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "42f07389-5aad-4b12-b0fc-42b4954fc512",
+      "name": "API – marcar pagamento",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        0,
+        240
+      ],
+      "webhookId": "b1-painel-notas"
+    },
+    {
+      "parameters": {
+        "fileSelector": "={{ '/home/node/.n8n-files/notas-fiscais/notas.json' }}",
+        "options": {}
+      },
+      "id": "cf1b16dd-b878-4784-874d-2de21dbe1e4e",
+      "name": "Ler notas.json (pagamento)",
+      "type": "n8n-nodes-base.readWriteFile",
+      "typeVersion": 1,
+      "position": [
+        224,
+        240
+      ],
+      "alwaysOutputData": true,
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "jsCode": "// Marca (ou desmarca) como paga todas as linhas da mesma nota\nconst body = $('API – marcar pagamento').first().json.body || {};\nconst nota = String(body.nota || '').trim();\nconst pago = body.pago === true || body.pago === 'true';\nif (!nota) throw new Error('Informe a nota (campo \"nota\").');\nlet dados = {};\nif (!$input.first().json.error && $input.first().binary?.data) {\n  try { dados = JSON.parse((await this.helpers.getBinaryDataBuffer(0, 'data')).toString('utf8') || '{}'); } catch (e) { dados = {}; }\n}\nconst hoje = new Date().toLocaleDateString('sv-SE', { timeZone: 'America/Sao_Paulo' });\nlet alterados = 0;\nfor (const ano of Object.values(dados)) {\n  for (const lista of Object.values(ano)) {\n    for (const item of lista) {\n      if (item.nota === nota) { item.pago = pago; item.pagoEm = pago ? hoje : null; alterados++; }\n    }\n  }\n}\nif (!alterados) throw new Error('Nota não encontrada no notas.json: ' + nota);\n// O arquivo é exatamente este objeto\nreturn [{ json: dados }];\n"
+      },
+      "id": "5a536cfa-b90d-4148-afd6-aa6044af9104",
+      "name": "Atualizar pagamento",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        448,
+        240
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "toJson",
+        "mode": "each",
+        "options": {
+          "format": true,
+          "fileName": "notas.json"
+        }
+      },
+      "id": "413fe879-b644-43ef-a7a3-e8e632f0a66e",
+      "name": "JSON para arquivo",
+      "type": "n8n-nodes-base.convertToFile",
+      "typeVersion": 1.1,
+      "position": [
+        672,
+        240
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "write",
+        "fileName": "/home/node/.n8n-files/notas-fiscais/notas.json",
+        "options": {}
+      },
+      "id": "83511b7d-e3b6-47d9-9863-c613ac4f6b50",
+      "name": "Gravar notas.json",
+      "type": "n8n-nodes-base.readWriteFile",
+      "typeVersion": 1,
+      "position": [
+        880,
+        240
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify({ ok: true, nota: $('API – marcar pagamento').first().json.body.nota, pago: $('API – marcar pagamento').first().json.body.pago }) }}",
+        "options": {
+          "responseCode": 200
+        }
+      },
+      "id": "f66d26dd-3b0a-40aa-836c-0db7cc864057",
+      "name": "Responder pagamento",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        1104,
+        240
+      ]
+    },
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "notas/acao",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "93ba22bb-3af3-4dcd-9a63-22ed9cdfdc11",
+      "name": "API – ações do painel",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        0,
+        480
+      ],
+      "webhookId": "c1-painel-notas"
+    },
+    {
+      "parameters": {
+        "fileSelector": "={{ '/home/node/.n8n-files/notas-fiscais/notas.json' }}",
+        "options": {}
+      },
+      "id": "c0048a42-d31a-4b43-9917-fc6aaa9fc66d",
+      "name": "Ler notas.json (ações)",
+      "type": "n8n-nodes-base.readWriteFile",
+      "typeVersion": 1,
+      "position": [
+        224,
+        480
+      ],
+      "alwaysOutputData": true,
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "jsCode": "// ===== Ações do painel sobre o notas.json =====\n// { \"acao\": \"pagar\",   \"nota\": \"<id>\", \"pago\": true|false }\n// { \"acao\": \"ignorar\", \"nota\": \"<id>\", \"ignorar\": true|false }   → esconde (ou restaura) a nota no painel\n// { \"acao\": \"juntar\",  \"manter\": \"<id>\", \"remover\": \"<id>\" }       → a \"remover\" vira cópia ignorada; o pagamento passa para a \"manter\"\nconst body = $('API – ações do painel').first().json.body || {};\nconst acao = String(body.acao || '');\nlet dados = {};\nif (!$input.first().json.error && $input.first().binary?.data) {\n  try { dados = JSON.parse((await this.helpers.getBinaryDataBuffer(0, 'data')).toString('utf8') || '{}'); } catch (e) { dados = {}; }\n}\nconst hoje = new Date().toLocaleDateString('sv-SE', { timeZone: 'America/Sao_Paulo' });\nconst todas = [];\nfor (const ano of Object.values(dados)) for (const lista of Object.values(ano)) todas.push(...lista);\nconst linhasDe = (id) => todas.filter((l) => l.nota === id);\n\nif (acao === 'pagar') {\n  const ls = linhasDe(String(body.nota || ''));\n  if (!ls.length) throw new Error('Nota não encontrada: ' + body.nota);\n  const pago = body.pago === true || body.pago === 'true';\n  ls.forEach((l) => { l.pago = pago; l.pagoEm = pago ? hoje : null; });\n} else if (acao === 'ignorar') {\n  const ls = linhasDe(String(body.nota || ''));\n  if (!ls.length) throw new Error('Nota não encontrada: ' + body.nota);\n  const ignorar = body.ignorar === true || body.ignorar === 'true';\n  ls.forEach((l) => { if (ignorar) { l.ignorado = true; l.ignoradoEm = hoje; } else { delete l.ignorado; delete l.ignoradoEm; delete l.juntadaEm; } });\n} else if (acao === 'juntar') {\n  const manter = linhasDe(String(body.manter || '')), remover = linhasDe(String(body.remover || ''));\n  if (!manter.length || !remover.length) throw new Error('Escolha as duas notas para juntar.');\n  if (body.manter === body.remover) throw new Error('Escolha duas notas diferentes.');\n  const pagaRemovida = remover.find((l) => l.pago);\n  if (pagaRemovida && !manter.some((l) => l.pago)) manter.forEach((l) => { l.pago = true; l.pagoEm = pagaRemovida.pagoEm || hoje; });\n  remover.forEach((l) => { l.ignorado = true; l.ignoradoEm = hoje; l.juntadaEm = body.manter; });\n} else {\n  throw new Error('Ação desconhecida: ' + acao);\n}\n// O arquivo é exatamente este objeto\nreturn [{ json: dados }];\n"
+      },
+      "id": "f77939e9-abab-4414-92b7-dd6570d3d4b5",
+      "name": "Aplicar ação",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        448,
+        480
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "toJson",
+        "mode": "each",
+        "options": {
+          "format": true,
+          "fileName": "notas.json"
+        }
+      },
+      "id": "8a9682d8-3e9f-43b3-aff7-5781f6a28d2e",
+      "name": "JSON para arquivo (ações)",
+      "type": "n8n-nodes-base.convertToFile",
+      "typeVersion": 1.1,
+      "position": [
+        672,
+        480
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "write",
+        "fileName": "/home/node/.n8n-files/notas-fiscais/notas.json",
+        "options": {}
+      },
+      "id": "92b1636c-a600-4525-8ccd-0e39fd50df6d",
+      "name": "Gravar notas.json (ações)",
+      "type": "n8n-nodes-base.readWriteFile",
+      "typeVersion": 1,
+      "position": [
+        880,
+        480
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify({ ok: true, acao: $('API – ações do painel').first().json.body.acao }) }}",
+        "options": {
+          "responseCode": 200
+        }
+      },
+      "id": "c301c4c1-196b-4fd9-aabe-2922ba2b0c09",
+      "name": "Responder ação",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        1104,
+        480
+      ]
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "API – listar notas": {
+      "main": [
+        [
+          {
+            "node": "Ler notas.json",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Ler notas.json": {
+      "main": [
+        [
+          {
+            "node": "Montar resposta",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Montar resposta": {
+      "main": [
+        [
+          {
+            "node": "Responder lista",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "API – marcar pagamento": {
+      "main": [
+        [
+          {
+            "node": "Ler notas.json (pagamento)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Ler notas.json (pagamento)": {
+      "main": [
+        [
+          {
+            "node": "Atualizar pagamento",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Atualizar pagamento": {
+      "main": [
+        [
+          {
+            "node": "JSON para arquivo",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "JSON para arquivo": {
+      "main": [
+        [
+          {
+            "node": "Gravar notas.json",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Gravar notas.json": {
+      "main": [
+        [
+          {
+            "node": "Responder pagamento",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "API – ações do painel": {
+      "main": [
+        [
+          {
+            "node": "Ler notas.json (ações)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Ler notas.json (ações)": {
+      "main": [
+        [
+          {
+            "node": "Aplicar ação",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Aplicar ação": {
+      "main": [
+        [
+          {
+            "node": "JSON para arquivo (ações)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "JSON para arquivo (ações)": {
+      "main": [
+        [
+          {
+            "node": "Gravar notas.json (ações)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Gravar notas.json (ações)": {
+      "main": [
+        [
+          {
+            "node": "Responder ação",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": true,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate",
+    "timeSavedMode": "fixed",
+    "errorWorkflow": "Yb3X0div1IUgxQMf",
+    "callerPolicy": "workflowsFromSameOwner",
+    "availableInMCP": false
+  },
+  "versionId": "f31d58d3-b4a4-4ce2-a010-1d00726fc4b7",
+  "meta": {
+    "instanceId": "d2211900df91fa32a1353d6290e525ab32f8eabe47505f03663b4153b8f2d05a"
+  },
+  "nodeGroups": [],
+  "id": "gPBh0CbD7J03nNZQ",
+  "tags": []
+}

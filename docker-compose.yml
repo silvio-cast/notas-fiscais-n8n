@@ -1,0 +1,39 @@
+# n8n + Painel de Notas (React) no PC
+# Estrutura da pasta:
+#   n8n-notas/
+#     docker-compose.yml   (este arquivo)
+#     notas-fiscais/       (o notas.json fica aqui)
+#     painel/              (o projeto React, do painel-notas.zip)
+#
+# Subir tudo:  docker compose up -d --build
+# n8n:    http://localhost:5678
+# Painel: http://localhost:8080
+
+services:
+  n8n:
+    image: n8nio/n8n:2.46.6
+    container_name: n8n-notas
+    restart: unless-stopped
+    ports:
+      - "${N8N_PORTA:-5678}:5678"
+    environment:
+      - GENERIC_TIMEZONE=${FUSO_HORARIO:-America/Sao_Paulo}
+      - TZ=${FUSO_HORARIO:-America/Sao_Paulo}
+      - N8N_HOST=localhost
+      - WEBHOOK_URL=http://localhost:${N8N_PORTA:-5678}/
+      - N8N_RESTRICT_FILE_ACCESS_TO=/home/node/.n8n-files
+    volumes:
+      - n8n_dados:/home/node/.n8n
+      - ./notas-fiscais:/home/node/.n8n-files/notas-fiscais
+
+  painel:
+    build: ./painel
+    container_name: painel-notas
+    restart: unless-stopped
+    ports:
+      - "${PAINEL_PORTA:-8080}:80"
+    depends_on:
+      - n8n
+
+volumes:
+  n8n_dados:
