@@ -37,7 +37,7 @@
     },
     {
       "parameters": {
-        "jsCode": "// ===== CONFIGURAÇÃO DA AUTOMAÇÃO DE NOTAS FISCAIS =====\n// Troque aqui. Os outros nós leem estes valores.\nconst CONFIG = {\n  // ID da pasta \"Notas Fiscais\" no Google Drive (abra a pasta: é o código depois de /folders/ na URL)\n  PASTA_RAIZ_ID: '12wK8nqKijSu1Xdl6I4l_cb4xXKib__6f',\n  // Arquivo JSON com os dados extraídos, no servidor do n8n (pasta liberada para o n8n gravar arquivos)\n  ARQUIVO_JSON: '/home/node/.n8n-files/notas-fiscais/notas.json',\n  // Modelo do OpenRouter para ler as notas em PDF\n  MODELO_IA: 'openai/gpt-4o-mini',\n  // Máximo de caracteres do PDF enviados para a IA (nota grande é cortada)\n  MAX_TEXTO_PDF: 12000,\n};\nreturn $input.all().map((i) => ({ json: { ...i.json, cfg: CONFIG }, binary: i.binary }));\n"
+        "jsCode": "// ===== CONFIGURAÇÃO DA AUTOMAÇÃO DE NOTAS FISCAIS =====\n// Troque aqui. Os outros nós leem estes valores.\nconst CONFIG = {\n  // ID da pasta \"Notas Fiscais\" no Google Drive (abra a pasta: é o código depois de /folders/ na URL)\n  PASTA_RAIZ_ID: 'COLE_AQUI_O_ID_DA_SUA_PASTA',\n  // Arquivo JSON com os dados extraídos, no servidor do n8n (pasta liberada para o n8n gravar arquivos)\n  ARQUIVO_JSON: '/home/node/.n8n-files/notas-fiscais/notas.json',\n  // Modelo do OpenRouter para ler as notas em PDF\n  MODELO_IA: 'openai/gpt-4o-mini',\n  // Máximo de caracteres do PDF enviados para a IA (nota grande é cortada)\n  MAX_TEXTO_PDF: 12000,\n};\nreturn $input.all().map((i) => ({ json: { ...i.json, cfg: CONFIG }, binary: i.binary }));\n"
       },
       "id": "13b2df02-ef0c-41c7-8608-d30bf522cc4a",
       "name": "Configuração",

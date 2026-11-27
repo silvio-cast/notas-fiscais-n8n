@@ -1,9 +1,9 @@
 # n8n + Painel de Notas (React) no PC
 # Estrutura da pasta:
-#   n8n-notas/
-#     docker-compose.yml   (este arquivo)
-#     notas-fiscais/       (o notas.json fica aqui)
-#     painel/              (o projeto React, do painel-notas.zip)
+#   docker-compose.yml   (este arquivo)
+#   fluxos/              (JSONs dos fluxos, para importar no n8n)
+#   notas-fiscais/       (o notas.json fica aqui; criar com mkdir -p)
+#   painel/              (o projeto React)
 #
 # Subir tudo:  docker compose up -d --build
 # n8n:    http://localhost:5678
