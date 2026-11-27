@@ -97,15 +97,17 @@ São webhooks que o painel chama via `/api` (o nginx repassa para `/webhook` do 
   e um cliente OAuth
 - Chave de API do [OpenRouter](https://openrouter.ai)
 
+Guia detalhado, com solução de problemas: [COMO-RODAR.md](COMO-RODAR.md).
+
 ### O que tem aqui
 
 | Arquivo | Para que serve |
 |---|---|
 | `docker-compose.yml` | Sobe o n8n (porta 5678) e o painel (porta 8080) |
 | `.env.example` | Lista das variáveis e credenciais necessárias |
-| `Notas fiscais do e-mail → Drive (ano_mês) + JSON.json` | Fluxo principal: Gmail → IA → Drive → `notas.json` |
-| `Painel de notas – API (webhooks).json` | Webhooks do painel: listar, pagar, ignorar e juntar |
-| `Alerta de erro – Notas fiscais.json` | Manda um e-mail quando algum fluxo dá erro |
+| `fluxos/Notas fiscais do e-mail → Drive (ano_mês) + JSON.json` | Fluxo principal: Gmail → IA → Drive → `notas.json` |
+| `fluxos/Painel de notas – API (webhooks).json` | Webhooks do painel: listar, pagar, ignorar e juntar |
+| `fluxos/Alerta de erro – Notas fiscais.json` | Manda um e-mail quando algum fluxo dá erro |
 | `painel/` | Painel React + Vite (ver [painel/README.md](painel/README.md)) |
 | `notas-fiscais/` | Onde fica o `notas.json` (fora do git, porque são dados pessoais) |
 
@@ -117,6 +119,7 @@ São webhooks que o painel chama via `/api` (o nginx repassa para `/webhook` do 
    git clone https://github.com/silvio-cast/notas-fiscais-n8n.git
    cd notas-fiscais-n8n
    cp .env.example .env
+   mkdir -p notas-fiscais
    ```
 
 2. Suba os containers:
@@ -128,17 +131,19 @@ São webhooks que o painel chama via `/api` (o nginx repassa para `/webhook` do 
    - n8n: http://localhost:5678
    - Painel: http://localhost:8080
 
-3. No n8n, importe os três arquivos `.json` de fluxo da raiz do projeto (`Workflows → Import from File`).
+3. No n8n, importe os três arquivos `.json` da pasta `fluxos/` (`Workflows → Import from File`).
 
 4. Crie as credenciais **no gerenciador de credenciais do n8n**. Nenhuma chave fica no código ou nos
    JSON exportados. Depois, ligue cada credencial aos nós:
+   - Ao criar o cliente OAuth no Google Cloud, use o redirecionamento
+     `http://localhost:5678/rest/oauth2-credential/callback` e adicione seu e-mail como usuário de teste.
    - **Gmail OAuth2:** nós "Gmail – …" (nos fluxos principal e de alerta).
    - **Google Drive OAuth2:** nós "Google Drive – …" e "Pasta do ano/mês – …".
    - **Header Auth** para o OpenRouter: nome `Authorization`, valor `Bearer SUA_CHAVE`, no nó
      "IA – ler a nota (OpenRouter)".
 
 5. No nó **Configuração** do fluxo principal, ajuste:
-   - `PASTA_RAIZ_ID`: o ID da **sua** pasta "Notas Fiscais" no Drive (o código depois de `/folders/` na URL).
+   - `PASTA_RAIZ_ID`: troque `COLE_AQUI_O_ID_DA_SUA_PASTA` pelo ID da **sua** pasta "Notas Fiscais" no Drive (o código depois de `/folders/` na URL).
    - `MODELO_IA`: o modelo do OpenRouter (o padrão é `openai/gpt-4o-mini`).
 
 6. No Gmail, crie o marcador `nf-processada` e selecione-o no nó "Gmail – marcar como processado".

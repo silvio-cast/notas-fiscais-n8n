@@ -4,7 +4,7 @@ Mostra as notas fiscais e faturas do `notas.json` (gerado pela automação do n8
 e permite marcar faturas como pagas.
 
 ## Rodar no Docker (junto com o n8n)
-Na pasta `n8n-notas` (onde está o docker-compose.yml):
+Na raiz do projeto (onde está o docker-compose.yml):
 
     docker compose up -d --build
 
